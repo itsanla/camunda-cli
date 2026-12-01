@@ -131,11 +131,13 @@ withTenant(
 ).action(cancelCommand);
 
 program
-  .command('remove <workspace> <assignee>')
-  .description("Delete every instance holding an open task for <assignee> in a workspace's TEST tenant, or its LIVE tenant with --live (workspace slug, name, or tenant id)")
-  .option('--live', 'clear the LIVE tenant instead; always asks you to type the tenant name')
+  .command('remove <workspace-or-assignee> [assignee]')
+  .description("Delete every instance holding an open task for <assignee>. With one argument (the assignee) it sweeps every workspace's TEST tenant; add a workspace slug, name, or tenant id before it to clear just that one")
+  .option('--live', 'clear LIVE tenants instead of TEST; always asks you to type a confirmation')
+  .option('--all', 'clear both LIVE and TEST tenants of every workspace')
+  .option('--except <workspaces>', 'leave these workspaces alone, comma separated (slug, name, or tenant id)', (v, prev = []) => [...prev, ...v.split(',').map((s) => s.trim()).filter(Boolean)])
   .option('--dry-run', 'list what would be deleted and stop')
-  .option('-y, --yes', 'skip the confirmation prompt (never the --live one)')
+  .option('-y, --yes', 'skip the confirmation prompt (never the LIVE one)')
   .action(removeCommand);
 
 program

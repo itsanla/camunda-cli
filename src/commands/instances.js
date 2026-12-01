@@ -239,10 +239,38 @@ async function ask(question) {
   return answer?.trim() ?? '';
 }
 
+async function deleteInstances(client, ids, bar, label) {
+  let removed = 0;
+  let gone = 0;
+  const failures = [];
+  for (const id of ids) {
+    try {
+      await client.deleteProcessInstance(id, { skipSubprocesses: true });
+      removed++;
+    } catch (err) {
+      // Two tasks can share an instance with a parent that was deleted first.
+      if (err.status === 404) gone++;
+      else failures.push(`${id}: ${err.body?.message || err.message}`);
+    }
+    bar?.tick(label);
+  }
+  return { removed, gone, failures };
+}
+
 // Clears every open task assigned to one person in a workspace by deleting the instance each
 // task belongs to. Repeated test runs fill a tester's inbox faster than cancelling them one
 // request at a time in the App can empty it.
-export async function removeCommand(workspace, assignee, options) {
+export async function removeCommand(first, second, options) {
+  // One argument is the assignee, swept across every workspace. Two keep the older
+  // <workspace> <assignee> form, which clears a single workspace.
+  if (second === undefined) return removeEverywhere(first, options);
+  if (options.all || options.except?.length) {
+    throw new Error('--all and --except only apply when removing across every workspace: camunda remove <assignee> --all --except <workspace>.');
+  }
+  return removeInWorkspace(first, second, options);
+}
+
+async function removeInWorkspace(workspace, assignee, options) {
   const client = new Client(requireConfig());
   const live = Boolean(options.live);
   const tenant = await resolveTenant(client, workspace, live);
@@ -282,24 +310,94 @@ export async function removeCommand(workspace, assignee, options) {
     if (answer !== expect) return out.note('Aborted, that did not match.');
   }
 
-  let removed = 0;
-  let gone = 0;
-  const failures = [];
-  for (const id of instanceIds) {
-    try {
-      await client.deleteProcessInstance(id, { skipSubprocesses: true });
-      removed++;
-    } catch (err) {
-      // Two tasks can share an instance with a parent that was deleted first.
-      if (err.status === 404) gone++;
-      else failures.push(`${id}: ${err.body?.message || err.message}`);
-    }
-  }
+  const bar = out.progress(instanceIds.length);
+  const { removed, gone, failures } = await deleteInstances(client, instanceIds, bar);
+  bar.done();
   const left = await client.tasks({ tenantIdIn: tenant.id, assignee });
 
   if (out.isJsonMode()) {
     return out.json({ tenant, live, assignee, removed, alreadyGone: gone, failures, remainingTasks: left.length });
   }
+  out.line(`\nDeleted ${removed} instance(s).${gone ? ` ${gone} were already gone.` : ''}`);
+  for (const f of failures) out.problem(`  ${f}`);
+  if (left.length > 0) out.warn(`${left.length} task(s) still assigned to ${assignee}.`);
+  else out.note(`No open tasks left for ${assignee}.`);
+  if (failures.length > 0) process.exitCode = 1;
+}
+
+// Same clean-up as above, for every workspace at once. A workspace named in --except is left
+// alone on both its tenants. An --except entry that matches nothing is an error rather than
+// being ignored, since a typo there would delete the workspace it was meant to protect.
+async function removeEverywhere(assignee, options) {
+  const client = new Client(requireConfig());
+  if (options.live && options.all) throw new Error('--all already covers LIVE, drop --live.');
+  const sides = options.all ? [false, true] : [Boolean(options.live)];
+
+  const tenants = await client.tenants({ maxResults: 1000 });
+  const skip = new Set();
+  for (const entry of options.except ?? []) {
+    const hits = tenants.filter((t) => t.id === entry || workspaceSlug(t.name) === workspaceSlug(entry));
+    if (hits.length === 0) throw new Error(`--except "${entry}" matches no workspace. Find it with: camunda tenants -s <name>`);
+    for (const t of hits) skip.add(t.id);
+  }
+
+  const byId = new Map(tenants.map((t) => [t.id, t]));
+  const groups = new Map();
+  for (const task of await client.tasks({ assignee })) {
+    const tenant = byId.get(task.tenantId);
+    if (!tenant || skip.has(tenant.id) || !sides.includes(!isTestTenant(tenant))) continue;
+    if (!groups.has(tenant.id)) groups.set(tenant.id, { tenant, live: !isTestTenant(tenant), tasks: [] });
+    groups.get(tenant.id).tasks.push(task);
+  }
+  const found = [...groups.values()]
+    .map((g) => ({ ...g, instanceIds: [...new Set(g.tasks.map((t) => t.processInstanceId).filter(Boolean))].sort() }))
+    .sort((a, b) => a.live - b.live || a.tenant.name.localeCompare(b.tenant.name));
+
+  if (out.isJsonMode() && options.dryRun) {
+    return out.json({ assignee, except: [...skip], tenants: found.map(({ tenant, live, tasks, instanceIds }) => ({ tenant, live, tasks, instanceIds })) });
+  }
+
+  const scope = options.all ? 'LIVE and TEST' : options.live ? 'LIVE' : 'TEST';
+  out.heading(`${assignee}  every workspace, ${scope}`);
+  if (skip.size > 0) out.kv([['except', [...skip].map((id) => byId.get(id).name).sort().join(', ')]]);
+  if (found.length === 0) return out.note(`\nNo open tasks assigned to ${assignee}.`);
+
+  const total = found.reduce((n, g) => n + g.instanceIds.length, 0);
+  const liveTotal = found.filter((g) => g.live).reduce((n, g) => n + g.instanceIds.length, 0);
+  out.line(`\n${found.reduce((n, g) => n + g.tasks.length, 0)} open task(s) across ${total} instance(s) in ${found.length} tenant(s)`);
+  out.table(
+    ['TENANT', 'SIDE', 'TASKS', 'INSTANCES'],
+    found.map((g) => [out.truncate(g.tenant.name, 50), g.live ? 'LIVE' : 'TEST', String(g.tasks.length), String(g.instanceIds.length)])
+  );
+
+  if (options.dryRun) return out.note('\nDry run, nothing deleted.');
+
+  if (liveTotal > 0) {
+    // --yes does not cover this prompt, same as remove --live for one workspace.
+    out.line('');
+    for (const l of out.wrap(
+      `WARNING: ${liveTotal} of these instance(s) are in LIVE tenants. They are real requests, not test data. ` +
+        `Deleting them ends each request for everyone involved in it and cannot be undone.`
+    )) out.problem(l);
+    const answer = await ask(`Are you sure? Type the number of LIVE instances, ${liveTotal}, to delete ${total} instance(s) in all: `);
+    if (answer !== String(liveTotal)) return out.note('Aborted, that did not match.');
+  } else if (!options.yes) {
+    const answer = await ask(`\nDeleting ${total} instance(s) cannot be undone. Type "${total}" to confirm: `);
+    if (answer !== String(total)) return out.note('Aborted, that did not match.');
+  }
+
+  const results = [];
+  const bar = out.progress(total);
+  for (const g of found) {
+    results.push({ tenant: g.tenant, live: g.live, ...(await deleteInstances(client, g.instanceIds, bar, g.tenant.name)) });
+  }
+  bar.done();
+  const left = (await client.tasks({ assignee })).filter((t) => groups.has(t.tenantId));
+  const removed = results.reduce((n, r) => n + r.removed, 0);
+  const gone = results.reduce((n, r) => n + r.gone, 0);
+  const failures = results.flatMap((r) => r.failures.map((f) => `${r.tenant.name}: ${f}`));
+
+  if (out.isJsonMode()) return out.json({ assignee, results, removed, alreadyGone: gone, failures, remainingTasks: left.length });
   out.line(`\nDeleted ${removed} instance(s).${gone ? ` ${gone} were already gone.` : ''}`);
   for (const f of failures) out.problem(`  ${f}`);
   if (left.length > 0) out.warn(`${left.length} task(s) still assigned to ${assignee}.`);

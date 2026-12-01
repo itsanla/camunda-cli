@@ -79,6 +79,31 @@ export function table(head, rows, { indent = '  ' } = {}) {
   for (const row of rows) console.log(indent + render(row));
 }
 
+// One-line progress bar for a long run of requests, redrawn in place. Only on a terminal:
+// piped output (an agent, a log file) would collect every redraw as noise, and JSON mode
+// must stay parseable, so there it draws nothing at all.
+export function progress(total, { width = 24 } = {}) {
+  const live = process.stdout.isTTY && !jsonMode && total > 0;
+  let count = 0;
+  const draw = (label = '') => {
+    if (!live) return;
+    const filled = Math.round((count / total) * width);
+    const bar = `[${'#'.repeat(filled)}${'-'.repeat(width - filled)}]`;
+    const pct = String(Math.floor((count / total) * 100)).padStart(3);
+    process.stdout.write(`\r\x1b[2K${bar} ${String(count).padStart(String(total).length)}/${total} ${pct}%${label ? `  ${label}` : ''}`);
+  };
+  draw();
+  return {
+    tick(label) {
+      count++;
+      draw(label);
+    },
+    done() {
+      if (live) process.stdout.write('\r\x1b[2K');
+    },
+  };
+}
+
 // Wraps prose at a word boundary. Long explanations are the point of several commands,
 // and a 300-character single line is unreadable in a terminal and in a transcript alike.
 export function wrap(text, width = 92) {

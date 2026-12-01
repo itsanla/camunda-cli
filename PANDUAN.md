@@ -158,6 +158,11 @@ Untuk mengosongkan inbox satu penguji di AlurKerja sekaligus, tanpa peduli prose
 camunda remove dev-anla me@anla.my.id --dry-run   # lihat dulu apa yang akan dihapus
 camunda remove dev-anla me@anla.my.id             # hapus, diminta mengetik jumlah instance
 camunda remove dev-anla me@anla.my.id --live      # tenant LIVE: peringatan, lalu ketik nama tenant
+
+camunda remove me@anla.my.id                         # semua workspace, tenant TEST
+camunda remove me@anla.my.id --live                  # semua workspace, tenant LIVE
+camunda remove me@anla.my.id --except=production     # TEST, kecuali workspace production
+camunda remove me@anla.my.id --all --except=production   # TEST dan LIVE, kecuali production
 ```
 
 Perintah ini menghapus setiap instance yang punya task terbuka milik email itu di tenant

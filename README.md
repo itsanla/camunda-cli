@@ -181,6 +181,11 @@ workspace's Live tenant instead: after the list it prints a warning and asks for
 to be typed, a prompt `--yes` does not skip. Deleting a called
 child instance also terminates its parent, so the whole request ends, not only that task.
 
+Give only the email, `remove <email>`, and it sweeps every workspace's TEST tenant. `--live` sweeps
+the LIVE tenants instead, `--all` does both, and `--except <workspace>` (comma separated, slug, name
+or tenant id) leaves a workspace alone on both its tenants; an `--except` that matches nothing is an
+error. Any LIVE tenant in the sweep brings the warning and a typed confirmation that `--yes` does not skip.
+
 **Variable types matter.** `--var n=300` sends a string, and `"300" > 200` is a string
 comparison. Use `--var n=300:Integer` where a gateway compares numerically, or `name:=<json>`
 for structured values.
