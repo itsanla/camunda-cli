@@ -229,14 +229,21 @@ async function resolveTenant(client, workspace, live) {
 }
 
 // Settles on end of input too. Without that, a script with nothing on stdin leaves the prompt
-// pending and node exits 0 silently, which reads like success.
+// pending and node exits 0 silently, which reads like success. An empty line is skipped and
+// the question asked again: an Enter typed while the engine was still answering sits in the
+// terminal and would otherwise be read as the answer, aborting a prompt nobody has seen.
 async function ask(question) {
   const rl = createInterface({ input: stdin, output: stdout });
   const closed = new Promise((resolve) => rl.once('close', () => resolve(null)));
-  const answer = await Promise.race([rl.question(question), closed]);
+  let answer = '';
+  while (answer === '') {
+    answer = await Promise.race([rl.question(question), closed]);
+    if (answer === null) break;
+    answer = answer.trim();
+  }
   rl.close();
   if (answer === null) out.line('');
-  return answer?.trim() ?? '';
+  return answer ?? '';
 }
 
 async function deleteInstances(client, ids, bar, label) {
