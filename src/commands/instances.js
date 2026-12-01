@@ -386,8 +386,8 @@ async function removeEverywhere(assignee, options) {
       `WARNING: ${liveTotal} of these instance(s) are in LIVE tenants. They are real requests, not test data. ` +
         `Deleting them ends each request for everyone involved in it and cannot be undone.`
     )) out.problem(l);
-    const answer = await ask(`Are you sure? Type the number of LIVE instances, ${liveTotal}, to delete ${total} instance(s) in all: `);
-    if (answer !== String(liveTotal)) return out.note('Aborted, that did not match.');
+    const answer = await ask(`Type "${total}" to delete ${total} instance(s), ${liveTotal} of them LIVE: `);
+    if (answer !== String(total)) return out.note('Aborted, that did not match.');
   } else if (!options.yes) {
     const answer = await ask(`\nDeleting ${total} instance(s) cannot be undone. Type "${total}" to confirm: `);
     if (answer !== String(total)) return out.note('Aborted, that did not match.');
