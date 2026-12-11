@@ -271,6 +271,9 @@ export async function removeCommand(first, second, options) {
   // One argument is the assignee, swept across every workspace. Two keep the older
   // <workspace> <assignee> form, which clears a single workspace.
   if (second === undefined) return removeEverywhere(first, options);
+  if (options.active) {
+    throw new Error('--active only applies when removing across every workspace: camunda remove <assignee> --active.');
+  }
   if (options.all || options.except?.length) {
     throw new Error('--all and --except only apply when removing across every workspace: camunda remove <assignee> --all --except <workspace>.');
   }
@@ -335,6 +338,20 @@ async function removeInWorkspace(workspace, assignee, options) {
 // Same clean-up as above, for every workspace at once. A workspace named in --except is left
 // alone on both its tenants. An --except entry that matches nothing is an error rather than
 // being ignored, since a typo there would delete the workspace it was meant to protect.
+// Running instances this person started. The engine records that in three places that do not
+// always agree: the process starter, and the "requestor" and "initiator" variables AlurKerja
+// forms fill in. Any of them counts, so none of the person's requests is missed.
+async function initiatedInstances(client, person) {
+  const found = new Map();
+  const add = (list) => list.forEach((i) => found.set(i.id, { id: i.id, tenantId: i.tenantId }));
+  const started = await client.historyProcessInstances({ active: true, startedBy: person, maxResults: 5000 });
+  add(started);
+  for (const name of ['requestor', 'initiator']) {
+    add(await client.processInstances({ active: true, variables: `${name}_eq_${person}`, maxResults: 5000 }));
+  }
+  return [...found.values()];
+}
+
 async function removeEverywhere(assignee, options) {
   const client = new Client(requireConfig());
   if (options.live && options.all) throw new Error('--all already covers LIVE, drop --live.');
@@ -356,25 +373,43 @@ async function removeEverywhere(assignee, options) {
     if (!groups.has(tenant.id)) groups.set(tenant.id, { tenant, live: !isTestTenant(tenant), tasks: [] });
     groups.get(tenant.id).tasks.push(task);
   }
+  const initiated = new Map();
+  if (options.active) {
+    for (const i of await initiatedInstances(client, assignee)) {
+      const tenant = byId.get(i.tenantId);
+      if (!tenant || skip.has(tenant.id) || !sides.includes(!isTestTenant(tenant))) continue;
+      if (!groups.has(tenant.id)) groups.set(tenant.id, { tenant, live: !isTestTenant(tenant), tasks: [] });
+      if (!initiated.has(tenant.id)) initiated.set(tenant.id, new Set());
+      initiated.get(tenant.id).add(i.id);
+    }
+  }
   const found = [...groups.values()]
-    .map((g) => ({ ...g, instanceIds: [...new Set(g.tasks.map((t) => t.processInstanceId).filter(Boolean))].sort() }))
+    .map((g) => {
+      const ids = new Set(g.tasks.map((t) => t.processInstanceId).filter(Boolean));
+      const own = initiated.get(g.tenant.id) ?? new Set();
+      own.forEach((id) => ids.add(id));
+      return { ...g, initiated: own.size, instanceIds: [...ids].sort() };
+    })
     .sort((a, b) => a.live - b.live || a.tenant.name.localeCompare(b.tenant.name));
 
   if (out.isJsonMode() && options.dryRun) {
-    return out.json({ assignee, except: [...skip], tenants: found.map(({ tenant, live, tasks, instanceIds }) => ({ tenant, live, tasks, instanceIds })) });
+    return out.json({ assignee, except: [...skip], tenants: found.map(({ tenant, live, tasks, initiated, instanceIds }) => ({ tenant, live, tasks, ...(options.active ? { initiated } : {}), instanceIds })) });
   }
 
   const scope = options.all ? 'LIVE and TEST' : options.live ? 'LIVE' : 'TEST';
   out.heading(`${assignee}  every workspace, ${scope}`);
   if (skip.size > 0) out.kv([['except', [...skip].map((id) => byId.get(id).name).sort().join(', ')]]);
-  if (found.length === 0) return out.note(`\nNo open tasks assigned to ${assignee}.`);
+  if (found.length === 0) return out.note(`\nNo ${options.active ? 'open tasks or active instances for' : 'open tasks assigned to'} ${assignee}.`);
 
   const total = found.reduce((n, g) => n + g.instanceIds.length, 0);
   const liveTotal = found.filter((g) => g.live).reduce((n, g) => n + g.instanceIds.length, 0);
   out.line(`\n${found.reduce((n, g) => n + g.tasks.length, 0)} open task(s) across ${total} instance(s) in ${found.length} tenant(s)`);
   out.table(
-    ['TENANT', 'SIDE', 'TASKS', 'INSTANCES'],
-    found.map((g) => [out.truncate(g.tenant.name, 50), g.live ? 'LIVE' : 'TEST', String(g.tasks.length), String(g.instanceIds.length)])
+    ['TENANT', 'SIDE', 'TASKS', ...(options.active ? ['STARTED'] : []), 'INSTANCES'],
+    found.map((g) => [
+      out.truncate(g.tenant.name, 50), g.live ? 'LIVE' : 'TEST', String(g.tasks.length),
+      ...(options.active ? [String(g.initiated)] : []), String(g.instanceIds.length),
+    ])
   );
 
   if (options.dryRun) return out.note('\nDry run, nothing deleted.');

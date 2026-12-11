@@ -184,7 +184,8 @@ child instance also terminates its parent, so the whole request ends, not only t
 Give only the email, `remove <email>`, and it sweeps every workspace's TEST tenant. `--live` sweeps
 the LIVE tenants instead, `--all` does both, and `--except <workspace>` (comma separated, slug, name
 or tenant id) leaves a workspace alone on both its tenants; an `--except` that matches nothing is an
-error. Any LIVE tenant in the sweep brings the warning, and the instance count must be typed even with `--yes`.
+error. `--active` also deletes the running instances the person started (process starter, or the
+`requestor` or `initiator` variable), not only those holding one of their tasks. Any LIVE tenant in the sweep brings the warning, and the instance count must be typed even with `--yes`.
 
 **Variable types matter.** `--var n=300` sends a string, and `"300" > 200` is a string
 comparison. Use `--var n=300:Integer` where a gateway compares numerically, or `name:=<json>`

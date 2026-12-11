@@ -136,6 +136,7 @@ program
   .option('--live', 'clear LIVE tenants instead of TEST; always asks you to type a confirmation')
   .option('--all', 'clear both LIVE and TEST tenants of every workspace')
   .option('--except <workspaces>', 'leave these workspaces alone, comma separated (slug, name, or tenant id)', (v, prev = []) => [...prev, ...v.split(',').map((s) => s.trim()).filter(Boolean)])
+  .option('--active', 'also delete active instances this person started (requestor/initiator), not only those holding their tasks')
   .option('--dry-run', 'list what would be deleted and stop')
   .option('-y, --yes', 'skip the confirmation prompt (never the LIVE one)')
   .action(removeCommand);

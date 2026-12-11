@@ -163,6 +163,7 @@ camunda remove me@anla.my.id                         # semua workspace, tenant T
 camunda remove me@anla.my.id --live                  # semua workspace, tenant LIVE
 camunda remove me@anla.my.id --except=production     # TEST, kecuali workspace production
 camunda remove me@anla.my.id --all --except=production   # TEST dan LIVE, kecuali production
+camunda remove me@anla.my.id --active                # juga instance aktif yang dimulai email itu (requestor/initiator)
 ```
 
 Perintah ini menghapus setiap instance yang punya task terbuka milik email itu di tenant
